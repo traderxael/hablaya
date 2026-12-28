@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#4f46e5" id="themeColorMeta" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="HablaYa" />
+    <meta
+      name="description"
+      content="HablaYa: aplicación móvil para aprender inglés desde español con lecciones cortas, tarjetas espaciadas, escucha y práctica de pronunciación."
+    />
+    <title>HablaYa — Aprende inglés en tu móvil</title>
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/icon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#mainContent">Saltar al contenido principal</a>
+
+    <div class="desktop-backdrop" aria-hidden="true"></div>
+
+    <div class="app-shell" id="appShell">
+      <!-- Top App Bar -->
+      <header class="app-header" id="appHeader">
+        <div class="brand-group">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+              <rect width="32" height="32" rx="9" fill="url(#hLogoGrad)" />
+              <path
+                d="M7.5 10.5c0-1.66 1.34-3 3-3h11c1.66 0 3 1.34 3 3v8c0 1.66-1.34 3-3 3H14l-4.5 3.6c-.66.52-1.6.05-1.6-.78v-13.8z"
+                fill="#fff"
+              />
+              <rect x="11" y="11.5" width="7" height="2" rx="1" fill="#4f46e5" />
+              <rect x="11" y="15.2" width="10" height="2" rx="1" fill="#0ea5e9" />
+              <defs>
+                <linearGradient id="hLogoGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#4f46e5" />
+                  <stop offset="1" stop-color="#0284c7" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">HablaYa</span>
+            <span class="brand-sub" id="headerSubtitle">Inglés en tu bolsillo</span>
+          </div>
+        </div>
+
+        <div class="header-stats" aria-label="Resumen diario">
+          <button
+            type="button"
+            class="stat-pill hearts-pill"
+            id="heartsHeaderBtn"
+            aria-label="Corazones disponibles"
+            title="Tus corazones (recargan gratis)"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+              />
+            </svg>
+            <span id="headerHeartsValue">5</span>
+          </button>
+
+          <button
+            type="button"
+            class="stat-pill streak-pill"
+            id="streakHeaderBtn"
+            aria-label="Racha de días"
+            title="Tu racha de estudio"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12.7 2.2c-.3-.3-.9-.2-1 .3-.4 1.8-1.4 3.4-2.8 4.6C7 8.8 5 10.8 5 14a7 7 0 0 0 14 0c0-3.2-1.8-6.4-4.2-8.4-.7-.6-1.4-1.8-2.1-3.4ZM12 19a3.5 3.5 0 0 1-3.5-3.5c0-1.6.9-2.8 2.1-3.9.4-.4 1.1-.2 1.2.4.2.9.6 1.6 1.3 2.1 1 .7 1.4 1.6 1.4 2.4A2.5 2.5 0 0 1 12 19Z"
+              />
+            </svg>
+            <span id="headerStreakValue">0</span>
+          </button>
+
+          <button
+            type="button"
+            class="stat-pill xp-pill"
+            id="xpHeaderBtn"
+            aria-label="Puntos de experiencia"
+            title="XP acumulada"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12 2l2.9 6.26L22 9.27l-5 4.87L18.18 21 12 17.77 5.82 21 7 14.14l-5-4.87 7.1-1.01L12 2z"
+              />
+            </svg>
+            <span id="headerXpValue">0</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Scrollable Content -->
+      <main id="mainContent" class="main-content" tabindex="-1">
+        <!-- View containers injected & managed by js/app.js -->
+      </main>
+
+      <!-- Bottom Navigation Bar (5 mobile tabs, >=48px targets) -->
+      <nav class="bottom-nav" id="bottomNav" aria-label="Navegación principal">
+        <button type="button" class="nav-item" data-tab="home" aria-current="page">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5L12 3l9 7.5" />
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
+          </svg>
+          <span>Inicio</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="practice">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L3 14h8l-1 8 10-12h-8l1-8z" />
+          </svg>
+          <span>Práctica</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="cards">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="5" width="14" height="14" rx="2" />
+            <path d="M7 5V3a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2" />
+          </svg>
+          <span>Tarjetas</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="speak">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+            <line x1="8" y1="22" x2="16" y2="22" />
+          </svg>
+          <span>Hablar</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="progress">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 20V10" />
+            <path d="M12 20V4" />
+            <path d="M6 20v-6" />
+          </svg>
+          <span>Progreso</span>
+        </button>
+      </nav>
+
+      <!-- Fullscreen Lesson / Quiz Session Overlay -->
+      <div
+        class="session-overlay"
+        id="sessionOverlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sessionTitle"
+        hidden
+      >
+        <div class="session-topbar">
+          <button
+            type="button"
+            class="icon-btn"
+            id="sessionCloseBtn"
+            aria-label="Cerrar sesión de práctica"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+          <div class="session-progress-wrap">
+            <div class="session-meta">
+              <h2 id="sessionTitle" class="session-title">Lección</h2>
+              <span id="sessionCounter" class="session-counter">1 / 6</span>
+            </div>
+            <div
+              class="progress-track"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+              aria-label="Progreso de la sesión"
+              id="sessionProgressBar"
+            >
+              <div class="progress-fill" id="sessionProgressFill"></div>
+            </div>
+          </div>
+          <div class="session-lives" aria-label="Aciertos seguidos" title="Racha de esta sesión">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M13 2L3 14h8l-1 8 10-12h-8l1-8z" />
+            </svg>
+            <span id="sessionCombo">0</span>
+          </div>
+        </div>
+
+        <div class="session-body" id="sessionBody"></div>
+
+        <div class="session-feedback" id="sessionFeedback" aria-live="polite" hidden></div>
+
+        <div class="session-footer" id="sessionFooter"></div>
+      </div>
+
+      <!-- Accessible Modal Dialog (Add Card / Confirm Reset) -->
+      <div
+        class="modal-backdrop"
+        id="modalBackdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modalTitle"
+        hidden
+      >
+        <div class="modal-card" id="modalCard">
+          <div class="modal-header">
+            <h2 id="modalTitle" class="modal-title">Título</h2>
+            <button type="button" class="icon-btn" id="modalCloseBtn" aria-label="Cerrar ventana">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <div class="modal-body" id="modalBody"></div>
+        </div>
+      </div>
+
+      <!-- Toast Notifications -->
+      <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+    </div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

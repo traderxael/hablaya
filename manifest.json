@@ -1,0 +1,19 @@
+{
+  "name": "HablaYa — Aprende inglés en tu móvil",
+  "short_name": "HablaYa",
+  "description": "App móvil interactiva para aprender inglés desde español con tarjetas espaciadas, escucha, diálogos y retos diarios.",
+  "lang": "es",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
