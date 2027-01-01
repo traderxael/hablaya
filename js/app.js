@@ -23,22 +23,29 @@ import {
   recordAnswer,
   markLessonCompleted,
   reviewCard,
-  getLast7Days
+  getLast7Days,
+  getStorageIssue
 } from './store.js';
 import {
   ROLEPLAY_SCENARIOS,
   explainAnswer,
   sendRoleplayTurn
 } from './tutor.js';
+import {
+  escapeHtml,
+  nextCardIndexAfterReview,
+  shouldRenderTab,
+  shouldApplyExplainResult
+} from './logic.js';
 
 /* ---------- Helpers ---------- */
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function persistState() {
+  const ok = saveState(state);
+  if (!ok) {
+    const issue = getStorageIssue();
+    if (issue) toast(issue);
+  }
+  return ok;
 }
 
 function shuffle(arr) {
@@ -120,6 +127,8 @@ function getRoleplayMessages(scenario) {
 
 // Active session state
 let session = null;
+let sessionSeq = 0;
+let storageBannerDismissed = false;
 
 const mainContent = document.getElementById('mainContent');
 const bottomNav = document.getElementById('bottomNav');
@@ -145,6 +154,7 @@ function applyTheme() {
 }
 
 function updateHeaderStats() {
+  renderStorageBanner();
   const streak = getActiveStreak(state);
   const hearts = getHearts(state);
   const heartsEl = document.getElementById('headerHeartsValue');
@@ -282,8 +292,40 @@ function setTab(tab, focusMain = false) {
   if (focusMain) mainContent.focus();
 }
 
+function renderStorageBanner() {
+  const existing = document.getElementById('storageBanner');
+  const issue = getStorageIssue();
+  if (!issue || storageBannerDismissed) {
+    if (existing) existing.remove();
+    return;
+  }
+  if (existing) {
+    existing.querySelector('[data-storage-issue]').textContent = issue;
+    return;
+  }
+  const banner = document.createElement('div');
+  banner.id = 'storageBanner';
+  banner.className = 'storage-banner';
+  banner.setAttribute('role', 'status');
+  banner.innerHTML = `
+    <p data-storage-issue>${escapeHtml(issue)}</p>
+    <button type="button" class="btn btn-secondary btn-sm" id="dismissStorageBannerBtn">Entendido</button>
+  `;
+  mainContent.parentNode.insertBefore(banner, mainContent);
+  document.getElementById('dismissStorageBannerBtn').addEventListener('click', () => {
+    storageBannerDismissed = true;
+    banner.remove();
+  });
+}
+
+function renderSpeakIfActive() {
+  if (shouldRenderTab(currentTab, 'speak')) renderSpeak();
+  else updateHeaderStats();
+}
+
 function renderCurrentTab() {
   updateHeaderStats();
+  renderStorageBanner();
   if (currentTab === 'home') renderHome();
   else if (currentTab === 'practice') renderPractice();
   else if (currentTab === 'cards') renderCards();
@@ -319,13 +361,13 @@ function renderHome() {
             type="button"
             class="path-node-btn ${stateCls}"
             data-start-lesson="${escapeHtml(lesson.id)}"
-            aria-label="${escapeHtml(lesson.title)} (${escapeHtml(lesson.level)})${done ? `, completada con ${done.bestScore} por ciento` : isCurrent ? ', lección actual' : ''}"
+            aria-label="${escapeHtml(lesson.title)} (${escapeHtml(lesson.level)})${done ? `, completada con ${escapeHtml(done.bestScore)} por ciento` : isCurrent ? ', lección actual' : ''}"
           >
             <span aria-hidden="true">${lesson.icon}</span>
             <span class="path-node-badge">${done ? '✓' : escapeHtml(lesson.level)}</span>
           </button>
           <span class="path-node-label">${escapeHtml(lesson.title)}</span>
-          <span class="path-node-meta">${done ? `Mejor: ${done.bestScore}%` : `+${lesson.xp} XP · ${escapeHtml(lesson.category)}`}</span>
+          <span class="path-node-meta">${done ? `Mejor: ${escapeHtml(done.bestScore)}%` : `+${escapeHtml(lesson.xp)} XP · ${escapeHtml(lesson.category)}`}</span>
         </div>
       </div>
     `;
@@ -363,7 +405,7 @@ function renderHome() {
 
       <div class="hero-progress-wrap">
         <div class="hero-progress-text">
-          <span>Meta de hoy: ${todayXp} / ${goal} XP</span>
+          <span>Meta de hoy: ${escapeHtml(todayXp)} / ${escapeHtml(goal)} XP</span>
           <span>${dueCount} tarjetas listas</span>
         </div>
         <div class="progress-track" aria-hidden="true">
@@ -512,6 +554,7 @@ function getFilteredCards() {
 function renderCards() {
   const cards = getFilteredCards();
   if (cardIndex >= cards.length) cardIndex = 0;
+  if (cardIndex < 0) cardIndex = 0;
   const card = cards[cardIndex];
   const allCount = getAllVocab().length;
   const dueCount = getAllVocab().filter((c) => {
@@ -558,7 +601,7 @@ function renderCards() {
         <div
           class="flashcard-flip ${cardFlipped ? 'is-flipped' : ''}"
           id="flashcardFlip"
-          role="button"
+          role="group"
           tabindex="0"
           aria-label="Tarjeta ${cardIndex + 1} de ${cards.length}. ${cardFlipped ? 'Mostrando traducción al español' : 'Toca para ver la traducción al español'}"
         >
@@ -701,6 +744,7 @@ function renderCards() {
     toggleFlip();
   });
   flipEl.addEventListener('keydown', (e) => {
+    if (e.target !== flipEl) return;
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       toggleFlip();
@@ -735,11 +779,19 @@ function renderCards() {
   mainContent.querySelectorAll('[data-rate]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const q = Number(btn.dataset.rate);
-      reviewCard(state, card.id, q);
+      const previousLength = cards.length;
+      const gradedId = card.id;
+      reviewCard(state, gradedId, q);
       playTone(q === 0 ? 'wrong' : 'correct', state.settings.soundEffects);
       toast(q === 0 ? 'La volverás a ver en 1 minuto' : '¡Guardado! +3 XP');
       cardFlipped = false;
-      cardIndex = (cardIndex + 1) % Math.max(1, getFilteredCards().length);
+      const remaining = getFilteredCards();
+      cardIndex = nextCardIndexAfterReview({
+        cardIndex,
+        previousLength,
+        nextLength: remaining.length,
+        gradedCardStillPresent: remaining.some((item) => item.id === gradedId)
+      });
       updateHeaderStats();
       renderCards();
     });
@@ -827,6 +879,7 @@ function renderSpeak() {
           aria-label="Escribe tu respuesta en inglés"
           placeholder="Escribe en inglés..."
           autocomplete="off"
+          maxlength="240"
           ${roleplaySending ? 'disabled' : ''}
         />
         <button type="submit" class="btn btn-primary btn-sm" ${roleplaySending ? 'disabled' : ''}>
@@ -978,16 +1031,16 @@ function renderSpeak() {
         },
         onEnd: () => {
           isRecording = false;
-          renderSpeak();
+          renderSpeakIfActive();
         }
       });
       if (activeRecognizer) {
-        renderSpeak();
+        renderSpeakIfActive();
         try {
           activeRecognizer.start();
         } catch {
           isRecording = false;
-          renderSpeak();
+          renderSpeakIfActive();
         }
       }
     });
@@ -1070,12 +1123,18 @@ function renderSpeak() {
       const text = input ? input.value.trim() : '';
       if (!text || roleplaySending) return;
 
+      const scenarioId = rpScenario.id;
       const messages = getRoleplayMessages(rpScenario);
       messages.push({ role: 'user', speaker: 'Tú', en: text, es: '', feedbackEs: '' });
       roleplaySending = true;
-      renderSpeak();
+      renderSpeakIfActive();
 
       const reply = await sendRoleplayTurn(rpScenario, messages, text);
+      if (!roleplayThreads[scenarioId]) {
+        roleplaySending = false;
+        renderSpeakIfActive();
+        return;
+      }
       messages.push({
         role: 'assistant',
         speaker: rpScenario.role,
@@ -1084,13 +1143,15 @@ function renderSpeak() {
         feedbackEs: reply.feedbackEs,
         mode: reply.mode
       });
-      roleplayLastSuggestion[rpScenario.id] = reply.suggestionEn || '';
+      roleplayLastSuggestion[scenarioId] = reply.suggestionEn || '';
       roleplaySending = false;
       recordXp(state, 5);
       playTone('correct', state.settings.soundEffects);
       updateHeaderStats();
-      renderSpeak();
-      handleSpeak(reply.replyEn, false);
+      renderSpeakIfActive();
+      if (shouldRenderTab(currentTab, 'speak') && activeRoleplayId === scenarioId) {
+        handleSpeak(reply.replyEn, false);
+      }
     });
   }
 }
@@ -1116,11 +1177,11 @@ function renderProgress() {
 
     <div class="kpi-grid">
       <div class="kpi-card">
-        <span class="kpi-value">${streak} ${streak === 1 ? 'día' : 'días'}</span>
-        <span class="kpi-label">Racha actual (mejor: ${state.bestStreak})</span>
+        <span class="kpi-value">${escapeHtml(streak)} ${streak === 1 ? 'día' : 'días'}</span>
+        <span class="kpi-label">Racha actual (mejor: ${escapeHtml(state.bestStreak)})</span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-value">${state.xp} XP</span>
+        <span class="kpi-value">${escapeHtml(state.xp)} XP</span>
         <span class="kpi-label">Experiencia total</span>
       </div>
       <div class="kpi-card">
@@ -1136,7 +1197,7 @@ function renderProgress() {
     <section class="card" aria-labelledby="weeklyChartTitle">
       <div class="section-header">
         <h2 class="section-title" id="weeklyChartTitle">Últimos 7 días (XP)</h2>
-        <span class="section-badge">Meta: ${state.dailyGoal} XP/día</span>
+        <span class="section-badge">Meta: ${escapeHtml(state.dailyGoal)} XP/día</span>
       </div>
       <div class="weekly-chart" role="img" aria-label="Gráfico de barras de XP de los últimos 7 días">
         ${days
@@ -1144,7 +1205,7 @@ function renderProgress() {
             const h = Math.max(d.xp > 0 ? 12 : 4, Math.round((d.xp / maxXp) * 100));
             return `
             <div class="bar-col ${d.isToday ? 'today' : ''}">
-              <span class="bar-val">${d.xp}</span>
+              <span class="bar-val">${escapeHtml(d.xp)}</span>
               <div class="bar-track">
                 <div class="bar-fill" style="height:${h}%"></div>
               </div>
@@ -1288,34 +1349,34 @@ function renderProgress() {
 
   document.getElementById('dailyGoalSelect').addEventListener('change', (e) => {
     state.dailyGoal = Number(e.target.value);
-    saveState(state);
+    persistState();
     toast(`Meta diaria actualizada a ${state.dailyGoal} XP.`);
     renderProgress();
   });
 
   document.getElementById('themeToggleBtn').addEventListener('click', () => {
     state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
-    saveState(state);
+    persistState();
     applyTheme();
     renderProgress();
   });
 
   document.getElementById('soundToggleBtn').addEventListener('click', () => {
     state.settings.soundEffects = !state.settings.soundEffects;
-    saveState(state);
+    persistState();
     if (state.settings.soundEffects) playTone('correct', true);
     renderProgress();
   });
 
   document.getElementById('phoneticToggleBtn').addEventListener('click', () => {
     state.settings.showPhonetics = !state.settings.showPhonetics;
-    saveState(state);
+    persistState();
     renderProgress();
   });
 
   document.getElementById('speechRateSelect').addEventListener('change', (e) => {
     state.settings.speechRate = Number(e.target.value);
-    saveState(state);
+    persistState();
     toast('Velocidad de voz actualizada.');
   });
 
@@ -1323,7 +1384,7 @@ function renderProgress() {
   if (voiceSelect) {
     voiceSelect.addEventListener('change', (e) => {
       state.settings.voiceURI = e.target.value;
-      saveState(state);
+      persistState();
       handleSpeak('Hello! Ready to practice English.', false);
     });
   }
@@ -1381,6 +1442,10 @@ function startLessonSession(lessonId, triggerEl) {
   if (!lesson) return;
   const items = shuffle(VOCAB.filter((v) => v.lessonId === lessonId));
   const pool = VOCAB;
+  if (items.length < 5) {
+    toast('Esta lección no tiene suficientes frases para empezar.');
+    return;
+  }
 
   const exercises = [
     {
@@ -1419,6 +1484,11 @@ function startPracticeMode(mode, triggerEl) {
   let source = shuffle(pool);
   let title = 'Reto rápido';
   let exercises = [];
+  const needed = mode === 'match' ? 12 : mode === 'quick' || !mode ? 9 : 4;
+  if (source.length < needed) {
+    toast('Aún no hay suficientes frases para esta práctica.');
+    return;
+  }
 
   if (mode === 'hearts') {
     title = 'Recarga de corazones';
@@ -1472,9 +1542,65 @@ function startPracticeMode(mode, triggerEl) {
 }
 
 /* ---------- Session Runner ---------- */
+function getFocusableElements(container) {
+  if (!container) return [];
+  return [...container.querySelectorAll(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  )].filter((el) => !el.hasAttribute('hidden') && el.getClientRects().length > 0);
+}
+
+function setBackgroundInert(inert) {
+  const nodes = [
+    document.getElementById('appHeader'),
+    document.getElementById('mainContent'),
+    document.getElementById('bottomNav'),
+    document.querySelector('.skip-link'),
+    document.getElementById('storageBanner')
+  ];
+  nodes.forEach((el) => {
+    if (!el) return;
+    if (inert) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  });
+}
+
+function syncOverlayInert() {
+  const sessionOpen = !sessionOverlay.hidden;
+  const modalOpen = !modalBackdrop.hidden;
+  setBackgroundInert(sessionOpen || modalOpen);
+  if (sessionOpen) {
+    if (modalOpen) sessionOverlay.setAttribute('inert', '');
+    else sessionOverlay.removeAttribute('inert');
+  } else {
+    sessionOverlay.removeAttribute('inert');
+  }
+}
+
+function trapTabKey(event, container) {
+  if (event.key !== 'Tab' || !container) return;
+  const focusable = getFocusableElements(container);
+  if (!focusable.length) {
+    event.preventDefault();
+    container.focus?.();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && (active === first || !container.contains(active))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (active === last || !container.contains(active))) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function openSession({ title, lessonId, bonusXp, refillHeartsOnFinish = false, exercises, triggerEl }) {
   lastFocusedBeforeOverlay = triggerEl || document.activeElement;
+  sessionSeq += 1;
   session = {
+    token: sessionSeq,
     title,
     lessonId,
     bonusXp,
@@ -1491,11 +1617,13 @@ function openSession({ title, lessonId, bonusXp, refillHeartsOnFinish = false, e
     feedback: null,
     aiExplain: null,
     aiExplainLoading: false,
-    missedVocabIds: []
+    missedVocabIds: [],
+    summaryAwarded: false
   };
 
   sessionTitle.textContent = title;
   sessionOverlay.hidden = false;
+  syncOverlayInert();
   document.getElementById('sessionCloseBtn').focus();
   renderSessionStep();
 }
@@ -1504,6 +1632,7 @@ function closeSession() {
   session = null;
   sessionOverlay.hidden = true;
   sessionFeedback.hidden = true;
+  syncOverlayInert();
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   renderCurrentTab();
   if (lastFocusedBeforeOverlay && typeof lastFocusedBeforeOverlay.focus === 'function') {
@@ -1558,6 +1687,7 @@ function renderSessionStep() {
       explainBtn.addEventListener('click', async () => {
         if (!session || session.aiExplainLoading) return;
         const fb = session.feedback;
+        const token = { sessionToken: session.token, stepIndex: session.index };
         session.aiExplainLoading = true;
         renderSessionStep();
         const result = await explainAnswer({
@@ -1567,7 +1697,7 @@ function renderSessionStep() {
           isCorrect: fb.ok,
           tip: fb.vocab.tip || ''
         });
-        if (!session) return;
+        if (!shouldApplyExplainResult(session, token)) return;
         session.aiExplainLoading = false;
         session.aiExplain = result;
         renderSessionStep();
@@ -1895,6 +2025,7 @@ function finalizeExercise(isCorrect, vocab, detailText, userAnswer = '') {
 }
 
 function advanceSessionStep() {
+  if (!session) return;
   session.index += 1;
   session.checked = false;
   session.selectedOptionId = null;
@@ -1907,19 +2038,23 @@ function advanceSessionStep() {
 }
 
 function renderSessionSummary() {
+  if (!session) return;
   const total = session.exercises.length;
   const accuracy = total ? Math.round((session.correct / total) * 100) : 100;
-  recordXp(state, session.bonusXp);
-  session.xpEarned += session.bonusXp;
-  if (session.lessonId) {
-    markLessonCompleted(state, session.lessonId, accuracy);
-  }
-  if (session.refillHeartsOnFinish) {
-    refillHearts(state, MAX_HEARTS);
-    toast('¡Corazones recargados al máximo (5/5)!');
+  if (!session.summaryAwarded) {
+    session.summaryAwarded = true;
+    recordXp(state, session.bonusXp);
+    session.xpEarned += session.bonusXp;
+    if (session.lessonId) {
+      markLessonCompleted(state, session.lessonId, accuracy);
+    }
+    if (session.refillHeartsOnFinish) {
+      refillHearts(state, MAX_HEARTS);
+      toast('¡Corazones recargados al máximo (5/5)!');
+    }
+    playTone('complete', state.settings.soundEffects);
   }
   updateHeaderStats();
-  playTone('complete', state.settings.soundEffects);
 
   sessionCounter.textContent = 'Listo';
   sessionProgressFill.style.width = '100%';
@@ -1975,11 +2110,13 @@ function openModal(title, bodyHtml) {
   modalTitle.textContent = title;
   modalBody.innerHTML = bodyHtml;
   modalBackdrop.hidden = false;
+  syncOverlayInert();
   document.getElementById('modalCloseBtn').focus();
 }
 
 function closeModal() {
   modalBackdrop.hidden = true;
+  syncOverlayInert();
   if (modalTrigger && typeof modalTrigger.focus === 'function') modalTrigger.focus();
 }
 
@@ -1990,15 +2127,15 @@ function openAddCardModal() {
       <form id="addCardForm" style="display:flex; flex-direction:column; gap:12px;">
         <div class="form-field">
           <label for="newCardEn">Frase o palabra en inglés *</label>
-          <input id="newCardEn" class="input-field" type="text" required placeholder="Ej. Break a leg" />
+          <input id="newCardEn" class="input-field" type="text" required maxlength="240" placeholder="Ej. Break a leg" />
         </div>
         <div class="form-field">
           <label for="newCardEs">Traducción al español *</label>
-          <input id="newCardEs" class="input-field" type="text" required placeholder="Ej. ¡Mucha suerte!" />
+          <input id="newCardEs" class="input-field" type="text" required maxlength="240" placeholder="Ej. ¡Mucha suerte!" />
         </div>
         <div class="form-field">
           <label for="newCardExample">Ejemplo opcional (en inglés)</label>
-          <input id="newCardExample" class="input-field" type="text" placeholder="Ej. Break a leg tonight!" />
+          <input id="newCardExample" class="input-field" type="text" maxlength="240" placeholder="Ej. Break a leg tonight!" />
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="cancelAddCard">Cancelar</button>
@@ -2027,7 +2164,7 @@ function openAddCardModal() {
       tip: 'Tarjeta creada por ti.',
       isCustom: true
     });
-    saveState(state);
+    persistState();
     cardFilter = 'custom';
     cardIndex = 0;
     cardFlipped = false;
@@ -2053,6 +2190,7 @@ function openResetModal() {
   document.getElementById('cancelResetBtn').addEventListener('click', closeModal);
   document.getElementById('confirmResetBtn').addEventListener('click', () => {
     state = resetState();
+    storageBannerDismissed = false;
     applyTheme();
     closeModal();
     toast('Progreso reiniciado.');
@@ -2096,8 +2234,18 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (!modalBackdrop.hidden) {
+    trapTabKey(e, document.getElementById('modalCard'));
+    return;
+  }
+  if (!sessionOverlay.hidden) {
+    trapTabKey(e, sessionOverlay);
+  }
+
   // Number shortcuts 1-4 inside MCQ / Listening exercises
   if (!sessionOverlay.hidden && session && !session.checked) {
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const ex = session.exercises[session.index];
     if (ex && (ex.type === 'mcq' || ex.type === 'listen') && /^[1-4]$/.test(e.key)) {
       const idx = Number(e.key) - 1;
@@ -2119,7 +2267,7 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 // Register offline service worker (graceful fallback)
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   });
 }
 
