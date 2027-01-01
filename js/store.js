@@ -1,6 +1,12 @@
 // HablaYa — Persistencia local (localStorage) + Repetición espaciada SM-2
 
-const STORAGE_KEY = 'hablaya_state_v1';
+export const STORAGE_KEY = 'hablaya_state_v1';
+export const CORRUPT_BACKUP_KEY = 'hablaya_state_v1_corrupt';
+
+const MAX_CUSTOM_CARDS = 200;
+const MAX_TEXT = 240;
+const MAX_ERROR_BANK = 24;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function todayISO() {
   const d = new Date();
@@ -21,6 +27,146 @@ function getYesterdayISO() {
 
 export const MAX_HEARTS = 5;
 const HEART_REGEN_MS = 20 * 60 * 1000; // 1 corazón cada 20 min
+
+let storageIssue = null;
+let persistBlocked = false;
+
+function getLocalStorage() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+    if (typeof globalThis !== 'undefined' && globalThis.localStorage) return globalThis.localStorage;
+  } catch {
+    storageIssue = 'Este navegador bloquea el almacenamiento local. El progreso no se guardará al cerrar.';
+  }
+  return null;
+}
+
+export function getStorageIssue() {
+  return storageIssue;
+}
+
+export function clearStorageIssue() {
+  storageIssue = null;
+}
+
+export function isPersistBlocked() {
+  return persistBlocked;
+}
+
+function asFiniteNumber(value, fallback, min = -Infinity, max = Infinity) {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function asBoolean(value, fallback) {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function asTrimmedString(value, max = MAX_TEXT) {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  return String(value).trim().slice(0, max);
+}
+
+function sanitizeWeeklyXp(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!ISO_DATE.test(key)) continue;
+    const xp = asFiniteNumber(value, NaN, 0, 1_000_000);
+    if (Number.isFinite(xp)) out[key] = xp;
+  }
+  return out;
+}
+
+function sanitizeCompletedLessons(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key || typeof key !== 'string' || key.length > 64) continue;
+    if (!value || typeof value !== 'object') continue;
+    out[key] = {
+      bestScore: asFiniteNumber(value.bestScore, 0, 0, 100),
+      times: asFiniteNumber(value.times, 1, 1, 100_000)
+    };
+  }
+  return out;
+}
+
+function sanitizeCardProgress(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key || typeof key !== 'string' || key.length > 80) continue;
+    if (!value || typeof value !== 'object') continue;
+    out[key] = {
+      reps: asFiniteNumber(value.reps, 0, 0, 10_000),
+      interval: asFiniteNumber(value.interval, 0, 0, 10_000),
+      ease: asFiniteNumber(value.ease, 2.5, 1.3, 3.5),
+      due: asFiniteNumber(value.due, 0, 0, Number.MAX_SAFE_INTEGER)
+    };
+  }
+  return out;
+}
+
+function sanitizeCustomCard(card) {
+  if (!card || typeof card !== 'object') return null;
+  const en = asTrimmedString(card.en);
+  const es = asTrimmedString(card.es);
+  if (!en || !es) return null;
+  const id = asTrimmedString(card.id, 80) || `custom-${Date.now()}`;
+  return {
+    id,
+    lessonId: 'custom',
+    en,
+    es,
+    ipa: asTrimmedString(card.ipa, 80),
+    ph: asTrimmedString(card.ph, 80),
+    exampleEn: asTrimmedString(card.exampleEn),
+    exampleEs: asTrimmedString(card.exampleEs),
+    tip: asTrimmedString(card.tip),
+    isCustom: true
+  };
+}
+
+function sanitizeCustomCards(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const cards = [];
+  for (const item of raw) {
+    const card = sanitizeCustomCard(item);
+    if (!card || seen.has(card.id)) continue;
+    seen.add(card.id);
+    cards.push(card);
+    if (cards.length >= MAX_CUSTOM_CARDS) break;
+  }
+  return cards;
+}
+
+function sanitizeErrorBank(raw) {
+  if (!Array.isArray(raw)) return [];
+  const ids = [];
+  for (const item of raw) {
+    const id = asTrimmedString(item, 80);
+    if (!id || ids.includes(id)) continue;
+    ids.push(id);
+    if (ids.length >= MAX_ERROR_BANK) break;
+  }
+  return ids;
+}
+
+function sanitizeSettings(raw, base) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const theme = src.theme === 'dark' ? 'dark' : 'light';
+  const speechRate = asFiniteNumber(src.speechRate, base.speechRate, 0.55, 1.25);
+  return {
+    theme,
+    soundEffects: asBoolean(src.soundEffects, base.soundEffects),
+    speechRate,
+    voiceURI: asTrimmedString(src.voiceURI, 200),
+    showPhonetics: asBoolean(src.showPhonetics, base.showPhonetics)
+  };
+}
 
 export function defaultState() {
   return {
@@ -49,48 +195,128 @@ export function defaultState() {
   };
 }
 
-export function loadState() {
+export function sanitizeState(parsed) {
+  const base = defaultState();
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return base;
+  }
+
+  const lastStudyDate =
+    typeof parsed.lastStudyDate === 'string' && ISO_DATE.test(parsed.lastStudyDate)
+      ? parsed.lastStudyDate
+      : null;
+
+  const dailyGoalRaw = asFiniteNumber(parsed.dailyGoal, 50, 1, 500);
+  const dailyGoal = [20, 50, 100].includes(dailyGoalRaw) ? dailyGoalRaw : 50;
+
+  return {
+    xp: asFiniteNumber(parsed.xp, 0, 0, 10_000_000),
+    streak: asFiniteNumber(parsed.streak, 0, 0, 100_000),
+    bestStreak: asFiniteNumber(parsed.bestStreak, 0, 0, 100_000),
+    lastStudyDate,
+    dailyGoal,
+    hearts: asFiniteNumber(parsed.hearts, MAX_HEARTS, 0, MAX_HEARTS),
+    heartsUpdatedAt: asFiniteNumber(parsed.heartsUpdatedAt, Date.now(), 0, Number.MAX_SAFE_INTEGER),
+    weeklyXp: sanitizeWeeklyXp(parsed.weeklyXp),
+    completedLessons: sanitizeCompletedLessons(parsed.completedLessons),
+    cardProgress: sanitizeCardProgress(parsed.cardProgress),
+    customCards: sanitizeCustomCards(parsed.customCards),
+    errorBank: sanitizeErrorBank(parsed.errorBank),
+    totalAnswered: asFiniteNumber(parsed.totalAnswered, 0, 0, 10_000_000),
+    totalCorrect: asFiniteNumber(parsed.totalCorrect, 0, 0, 10_000_000),
+    totalReviews: asFiniteNumber(parsed.totalReviews, 0, 0, 10_000_000),
+    settings: sanitizeSettings(parsed.settings, base.settings)
+  };
+}
+
+function backupCorruptRaw(raw) {
+  const storage = getLocalStorage();
+  if (!storage || typeof raw !== 'string') return;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState();
-    const parsed = JSON.parse(raw);
-    const base = defaultState();
-    return {
-      ...base,
-      ...parsed,
-      settings: {
-        ...base.settings,
-        ...(parsed.settings || {})
-      },
-      weeklyXp: parsed.weeklyXp || {},
-      completedLessons: parsed.completedLessons || {},
-      cardProgress: parsed.cardProgress || {},
-      customCards: Array.isArray(parsed.customCards) ? parsed.customCards : [],
-      errorBank: Array.isArray(parsed.errorBank) ? parsed.errorBank : [],
-      hearts: typeof parsed.hearts === 'number' ? Math.max(0, Math.min(MAX_HEARTS, parsed.hearts)) : MAX_HEARTS,
-      heartsUpdatedAt: typeof parsed.heartsUpdatedAt === 'number' ? parsed.heartsUpdatedAt : Date.now()
-    };
+    storage.setItem(CORRUPT_BACKUP_KEY, raw.slice(0, 200_000));
   } catch {
+    // Backup is best-effort; the original key is left untouched until reset.
+  }
+}
+
+export function loadState() {
+  persistBlocked = false;
+  storageIssue = null;
+  const storage = getLocalStorage();
+  if (!storage) {
+    storageIssue =
+      storageIssue ||
+      'Este navegador bloquea el almacenamiento local. El progreso no se guardará al cerrar.';
+    return defaultState();
+  }
+
+  let raw;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    storageIssue = 'No se pudo leer el progreso guardado. Puedes seguir estudiando, pero los cambios podrían no persistir.';
+    persistBlocked = true;
+    return defaultState();
+  }
+
+  if (!raw) return defaultState();
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('invalid-state');
+    }
+    return sanitizeState(parsed);
+  } catch {
+    backupCorruptRaw(raw);
+    persistBlocked = true;
+    storageIssue =
+      'El progreso guardado está dañado y no se sobrescribió. Puedes seguir practicando en esta sesión o reiniciar el progreso desde Ajustes.';
     return defaultState();
   }
 }
 
 export function saveState(state) {
+  if (persistBlocked) {
+    storageIssue =
+      storageIssue ||
+      'El progreso no se está guardando porque los datos anteriores están dañados. Reinicia el progreso para volver a guardar.';
+    return false;
+  }
+  const storage = getLocalStorage();
+  if (!storage) {
+    storageIssue =
+      'Este navegador bloquea el almacenamiento local. El progreso no se guardará al cerrar.';
+    return false;
+  }
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    storage.setItem(STORAGE_KEY, JSON.stringify(sanitizeState(state)));
+    if (storageIssue && storageIssue.includes('guardar')) storageIssue = null;
+    return true;
   } catch {
-    // Ignore storage quota errors in restricted browsing modes
+    storageIssue =
+      'No se pudo guardar el progreso (almacenamiento lleno o modo privado). Los cambios de esta sesión podrían perderse.';
+    return false;
   }
 }
 
 export function resetState() {
+  persistBlocked = false;
+  const storage = getLocalStorage();
+  if (storage) {
+    try {
+      storage.removeItem(CORRUPT_BACKUP_KEY);
+    } catch {
+      // Ignore backup cleanup failures.
+    }
+  }
   const fresh = defaultState();
   saveState(fresh);
   return fresh;
 }
 
 export function getTodayXp(state) {
-  return state.weeklyXp[todayISO()] || 0;
+  return asFiniteNumber(state?.weeklyXp?.[todayISO()], 0, 0, 1_000_000);
 }
 
 export function getActiveStreak(state) {
@@ -98,7 +324,7 @@ export function getActiveStreak(state) {
   const today = todayISO();
   const yesterday = getYesterdayISO();
   if (state.lastStudyDate === today || state.lastStudyDate === yesterday) {
-    return state.streak;
+    return asFiniteNumber(state.streak, 0, 0, 100_000);
   }
   return 0;
 }
@@ -152,27 +378,27 @@ export function refillHearts(state, amount = MAX_HEARTS) {
 export function recordXp(state, amount) {
   const today = todayISO();
   const yesterday = getYesterdayISO();
-  const gain = Math.max(0, Math.round(amount));
+  const gain = Math.max(0, Math.round(asFiniteNumber(amount, 0, 0, 10_000)));
 
-  state.xp += gain;
-  state.weeklyXp[today] = (state.weeklyXp[today] || 0) + gain;
+  state.xp = asFiniteNumber(state.xp, 0, 0, 10_000_000) + gain;
+  state.weeklyXp[today] = asFiniteNumber(state.weeklyXp[today], 0, 0, 1_000_000) + gain;
 
   if (state.lastStudyDate !== today) {
     if (state.lastStudyDate === yesterday) {
-      state.streak = Math.max(1, state.streak + 1);
+      state.streak = Math.max(1, asFiniteNumber(state.streak, 0, 0, 100_000) + 1);
     } else {
       state.streak = 1;
     }
     state.lastStudyDate = today;
-    state.bestStreak = Math.max(state.bestStreak, state.streak);
+    state.bestStreak = Math.max(asFiniteNumber(state.bestStreak, 0, 0, 100_000), state.streak);
   }
   saveState(state);
 }
 
 export function recordAnswer(state, vocabId, isCorrect) {
-  state.totalAnswered += 1;
+  state.totalAnswered = asFiniteNumber(state.totalAnswered, 0, 0, 10_000_000) + 1;
   if (isCorrect) {
-    state.totalCorrect += 1;
+    state.totalCorrect = asFiniteNumber(state.totalCorrect, 0, 0, 10_000_000) + 1;
     state.errorBank = state.errorBank.filter((id) => id !== vocabId);
   } else if (vocabId && !state.errorBank.includes(vocabId)) {
     state.errorBank.push(vocabId);
@@ -244,7 +470,7 @@ export function getLast7Days(state) {
     list.push({
       iso,
       label: names[d.getDay()],
-      xp: state.weeklyXp[iso] || 0,
+      xp: asFiniteNumber(state.weeklyXp[iso], 0, 0, 1_000_000),
       isToday: i === 0
     });
   }

@@ -102,6 +102,12 @@ export const ROLEPLAY_SCENARIOS = [
   }
 ];
 
+const MAX_TUTOR_TEXT = 800;
+
+function clipText(value, max = MAX_TUTOR_TEXT) {
+  return String(value ?? '').slice(0, max);
+}
+
 function buildLocalExplanation({ en, es, userAnswer, isCorrect, tip }) {
   const words = en.trim().split(/\s+/).length;
   if (isCorrect) {
@@ -148,19 +154,33 @@ function isStaticPagesHost() {
   return host.endsWith('.github.io');
 }
 
+async function postTutor(body) {
+  const res = await fetch('./api/tutor', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    credentials: 'omit',
+    cache: 'no-store',
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (!data || typeof data !== 'object' || data.ok !== true) return null;
+  return data;
+}
+
 export async function explainAnswer(payload) {
   if (!isStaticPagesHost()) {
     try {
-      const res = await fetch('./api/tutor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'explain', ...payload })
+      const data = await postTutor({
+        mode: 'explain',
+        en: clipText(payload.en, 240),
+        es: clipText(payload.es, 240),
+        userAnswer: clipText(payload.userAnswer, 240),
+        isCorrect: Boolean(payload.isCorrect),
+        tip: clipText(payload.tip, 240)
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok && data.explanation) {
-          return { mode: data.mode || 'gemini', text: data.explanation };
-        }
+      if (data && typeof data.explanation === 'string' && data.explanation.trim()) {
+        return { mode: data.mode === 'gemini' ? 'gemini' : 'offline', text: clipText(data.explanation) };
       }
     } catch {
       // Fallback offline / local dev without API route
@@ -175,28 +195,26 @@ export async function explainAnswer(payload) {
 export async function sendRoleplayTurn(scenario, history, message) {
   if (!isStaticPagesHost()) {
     try {
-      const res = await fetch('./api/tutor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'roleplay',
-          scenarioTitle: scenario.title,
-          scenarioRole: scenario.role,
-          history,
-          message
-        })
+      const data = await postTutor({
+        mode: 'roleplay',
+        scenarioTitle: clipText(scenario.title, 80),
+        scenarioRole: clipText(scenario.role, 80),
+        history: Array.isArray(history)
+          ? history.slice(-12).map((item) => ({
+              role: item.role === 'user' ? 'user' : 'assistant',
+              en: clipText(item.en, 240)
+            }))
+          : [],
+        message: clipText(message, 240)
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok && data.replyEn) {
-          return {
-            mode: data.mode || 'gemini',
-            replyEn: data.replyEn,
-            replyEs: data.replyEs || '',
-            feedbackEs: data.feedbackEs || '',
-            suggestionEn: data.suggestionEn || ''
-          };
-        }
+      if (data && typeof data.replyEn === 'string' && data.replyEn.trim()) {
+        return {
+          mode: data.mode === 'gemini' ? 'gemini' : 'offline',
+          replyEn: clipText(data.replyEn, 400),
+          replyEs: clipText(data.replyEs || '', 400),
+          feedbackEs: clipText(data.feedbackEs || '', 400),
+          suggestionEn: clipText(data.suggestionEn || '', 240)
+        };
       }
     } catch {
       // Fallback offline / local dev without API route
